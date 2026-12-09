@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # 1. Cơ sở dữ liệu PostgreSQL
   postgres:
@@ -40,6 +38,95 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - app-network
+
+  # 3. Support API (.NET 10 Minimal API)
+  support-api:
+    build:
+      context: ./src
+      dockerfile: SupportApi/Dockerfile
+    container_name: ticket_support_api
+    restart: unless-stopped
+    ports:
+      - "${SUPPORT_API_PORT:-5000}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: ${ConnectionStrings__DefaultConnection:-Host=postgres;Port=5432;Database=ticket_support_db;Username=postgres;Password=postgres_secure_password_2026}
+      RabbitMQ__HostName: ${RabbitMQ__HostName:-rabbitmq}
+      RabbitMQ__Port: ${RabbitMQ__Port:-5672}
+      RabbitMQ__UserName: ${RabbitMQ__UserName:-guest}
+      RabbitMQ__Password: ${RabbitMQ__Password:-guest}
+      RabbitMQ__ExchangeName: ${RabbitMQ__ExchangeName:-ticket.exchange}
+      Cors__AllowedOrigins: ${Cors__AllowedOrigins:-http://localhost:3000;http://127.0.0.1:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  # 4. Assignment Worker (.NET 10 Background Service)
+  assignment-worker:
+    build:
+      context: ./src
+      dockerfile: AssignmentWorker/Dockerfile
+    container_name: ticket_assignment_worker
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: ${ConnectionStrings__DefaultConnection:-Host=postgres;Port=5432;Database=ticket_support_db;Username=postgres;Password=postgres_secure_password_2026}
+      RabbitMQ__HostName: ${RabbitMQ__HostName:-rabbitmq}
+      RabbitMQ__Port: ${RabbitMQ__Port:-5672}
+      RabbitMQ__UserName: ${RabbitMQ__UserName:-guest}
+      RabbitMQ__Password: ${RabbitMQ__Password:-guest}
+      RabbitMQ__ExchangeName: ${RabbitMQ__ExchangeName:-ticket.exchange}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      support-api:
+        condition: service_started
+    networks:
+      - app-network
+
+  # 5. Notification Service (.NET 10 Minimal API + SignalR Hub)
+  notification-service:
+    build:
+      context: ./src
+      dockerfile: NotificationService/Dockerfile
+    container_name: ticket_notification_service
+    restart: unless-stopped
+    ports:
+      - "${NOTIFICATION_SERVICE_PORT:-5001}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      RabbitMQ__HostName: ${RabbitMQ__HostName:-rabbitmq}
+      RabbitMQ__Port: ${RabbitMQ__Port:-5672}
+      RabbitMQ__UserName: ${RabbitMQ__UserName:-guest}
+      RabbitMQ__Password: ${RabbitMQ__Password:-guest}
+      RabbitMQ__ExchangeName: ${RabbitMQ__ExchangeName:-ticket.exchange}
+      Cors__AllowedOrigins: ${Cors__AllowedOrigins:-http://localhost:3000;http://127.0.0.1:3000}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  # 6. Web Client (Static HTML/CSS/JS + Nginx)
+  client:
+    build:
+      context: ./src/Client
+      dockerfile: Dockerfile
+    container_name: ticket_web_client
+    restart: unless-stopped
+    ports:
+      - "${CLIENT_PORT:-3000}:80"
+    depends_on:
+      - support-api
+      - notification-service
     networks:
       - app-network
 
